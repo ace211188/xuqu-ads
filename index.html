@@ -1204,6 +1204,7 @@ function tick() {
   if (SYNC === 'offline') doPush();   // 離線時累積的變更，恢復連線就補送
   else pullNow(true);
   loadAgent();
+  loadGoogle();
 }
 
 function startPolling() {
@@ -1248,6 +1249,7 @@ function adoptServer(p) {
   render();
   startPolling();
   loadAgent();
+  loadGoogle();
   if (SRV_VERSION === 0) schedulePush();
 }
 
@@ -1528,14 +1530,15 @@ function render() {
   if (sh) sh.style.display = '';
   var hb = document.getElementById('headBar');
   if (hb) hb.style.display = '';
-  var tabs = [['overview', '總覽'], ['today', '今天'], ['log', '記錄'], ['assets', '素材'], ['setup', '設定'], ['history', '歷史']];
+  var tabs = [['overview', '總覽'], ['today', '今天'], ['log', '記錄'], ['google', 'Google'], ['assets', '素材'], ['setup', '設定'], ['history', '歷史']];
   $('#tabs').innerHTML = tabs.map(function (t) {
     return '<button role="tab" aria-selected="' + (TAB === t[0]) + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
   }).join('');
 
-  var v = { overview: viewOverview, today: viewToday, log: viewLog, assets: viewAssets, setup: viewSetup, history: viewHistory }[TAB];
+  var v = { overview: viewOverview, today: viewToday, log: viewLog, google: viewGoogle, assets: viewAssets, setup: viewSetup, history: viewHistory }[TAB];
   $('#main').innerHTML = (CONFLICT ? renderConflict() : '') + (TAB === 'today' ? agentCard() : '') + v(c, m);
   wire();
+  if (TAB === 'google') wireGoogle();
   if (TAB === 'today') wireAgent();
   if (TAB === 'overview') wireOverview(c, m);
   if (CONFLICT) wireConflict();
@@ -2607,6 +2610,165 @@ function viewHistory(c, m) {
 /* ============================================================
    事件
    ============================================================ */
+/* ============================================================
+   Google 搜尋廣告（2026-12-01）
+   數字由 Google Ads 帳戶裡的指令碼每天早上送進 ads_google_daily（近 30 天整段重寫），
+   這裡用 ads_google_pull 唯讀，不進 S、不會跟 Meta 波次的資料混在一起。
+   ============================================================ */
+var GG = null;          // { rows, last_sync }
+var GG_SIG = '';
+var GG_ERR = '';
+var GG_VIEW = { camp: 'all', range: 30 };
+
+function loadGoogle() {
+  if (AUTH !== 'ready' || !TOKEN) return;
+  rpc('ads_google_pull', { tok: TOKEN, days: 400 }).then(function (r) {
+    var rows = (r && r.rows) || [];
+    var sig = (r && r.last_sync) + ':' + rows.length;
+    GG_ERR = '';
+    if (sig === GG_SIG && GG) return;
+    GG = { rows: rows, last_sync: r && r.last_sync };
+    GG_SIG = sig;
+    if (TAB === 'google') render();
+  }).catch(function (e) {
+    if (!GG) { GG_ERR = e.message || '讀取失敗'; if (TAB === 'google') render(); }
+  });
+}
+
+function ggDate(offset) {
+  var t = Date.now() + 8 * 3600000 + offset * 86400000;   // 台北日期
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+function ggTime(iso) {
+  if (!iso) return '—';
+  var d = new Date(iso);
+  var p = function (x) { return (x < 10 ? '0' : '') + x; };
+  return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function ggSum(rows) {
+  var t = { cost: 0, impressions: 0, clicks: 0, booking: 0, phone: 0, line: 0 };
+  rows.forEach(function (r) {
+    t.cost += Number(r.cost) || 0;
+    t.impressions += Number(r.impressions) || 0;
+    t.clicks += Number(r.clicks) || 0;
+    t.booking += Number(r.conv_booking) || 0;
+    t.phone += Number(r.conv_phone) || 0;
+    t.line += Number(r.conv_line) || 0;
+  });
+  t.contacts = t.booking + t.phone + t.line;
+  t.ctr = t.impressions ? t.clicks / t.impressions : null;
+  t.cpc = t.clicks ? t.cost / t.clicks : null;
+  t.cpb = t.booking ? t.cost / t.booking : null;
+  t.cpContact = t.contacts ? t.cost / t.contacts : null;
+  return t;
+}
+
+function ggConv(v) {
+  v = Number(v) || 0;
+  return Math.abs(v - Math.round(v)) < 0.01 ? String(Math.round(v)) : v.toFixed(1);
+}
+
+function viewGoogle() {
+  var h = '';
+  if (!GG) {
+    return '<div class="panel"><h2>Google 搜尋廣告</h2><p class="lede">' +
+      (GG_ERR ? '讀不到資料：' + esc(GG_ERR) + '。重新整理再試一次。' : '載入中…') + '</p></div>';
+  }
+  var all = GG.rows;
+
+  /* 活動清單：用最新一天的名稱與狀態 */
+  var camps = {};
+  all.forEach(function (r) {
+    var x = camps[r.campaign_id];
+    if (!x || r.date >= x.date) camps[r.campaign_id] = { id: r.campaign_id, name: r.campaign_name, status: r.status, date: r.date };
+  });
+  var campList = Object.keys(camps).map(function (k) { return camps[k]; })
+    .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+  if (GG_VIEW.camp !== 'all' && !camps[GG_VIEW.camp]) GG_VIEW.camp = 'all';
+
+  h += '<div class="panel"><h2>Google 搜尋廣告</h2>';
+  h += '<p class="lede">Google Ads 每天早上自動送數字過來，最後一次是 <span class="num">' + esc(ggTime(GG.last_sync)) + '</span>。' +
+    '轉換記在「點廣告那天」，晚幾天才預約的會補回前面的日期，所以近幾天的數字隔天可能變多。</p>';
+
+  if (!all.length) {
+    h += '<p>還沒有資料。Google Ads 裡的「作戰台同步」指令碼裝好、第一次跑完，這裡就會出現數字。</p>';
+    h += '<p class="tiny muted">安裝步驟寫在指令碼檔案最上面（電腦裡 宇群AI\\廣告\\Google廣告同步程式_貼到GoogleAds.js）。</p></div>';
+    return h;
+  }
+
+  /* 篩選 */
+  var pill = function (attr, val, label, on) {
+    return '<button class="pill' + (on ? ' on' : '') + '" ' + attr + '="' + esc(String(val)) + '">' + esc(label) + '</button> ';
+  };
+  h += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">';
+  h += pill('data-gg-camp', 'all', '全部活動', GG_VIEW.camp === 'all');
+  campList.forEach(function (x) {
+    var st = x.status === 'ENABLED' ? '' : x.status === 'PAUSED' ? '（暫停）' : x.status === 'REMOVED' ? '（已移除）' : '';
+    h += pill('data-gg-camp', x.id, x.name + st, GG_VIEW.camp === x.id);
+  });
+  h += '</div><div style="display:flex;flex-wrap:wrap;gap:6px">';
+  [[7, '近 7 天'], [14, '近 14 天'], [30, '近 30 天'], [0, '全部']].forEach(function (r) {
+    h += pill('data-gg-range', r[0], r[1], GG_VIEW.range === r[0]);
+  });
+  h += '</div></div>';
+
+  var from = GG_VIEW.range ? ggDate(-(GG_VIEW.range - 1)) : '0000-00-00';
+  var rows = all.filter(function (r) {
+    return r.date >= from && (GG_VIEW.camp === 'all' || r.campaign_id === GG_VIEW.camp);
+  });
+  var t = ggSum(rows);
+
+  var card = function (k, v, f, cls) {
+    return '<div class="mcard"><div class="mk">' + k + '</div><div class="mv' + (cls ? ' ' + cls : '') + '">' + v + '</div>' +
+      (f ? '<div class="mf">' + f + '</div>' : '') + '</div>';
+  };
+  h += '<div class="panel"><div class="eyebrow">這段期間</div><div class="mgrid">';
+  h += card('花費', money(t.cost), '不含稅');
+  h += card('點擊', t.clicks.toLocaleString('en-US'), '曝光 ' + t.impressions.toLocaleString('en-US') + '｜點閱率 ' + pct(t.ctr, 1));
+  h += card('每次點擊', money(t.cpc), '花費 ÷ 點擊');
+  h += card('官網預約送出', ggConv(t.booking), '主要轉換｜每筆 ' + money(t.cpb), t.booking ? 'g' : '');
+  h += card('點電話／點 LINE', ggConv(t.phone) + ' / ' + ggConv(t.line), '次要轉換，只代表有點，不代表有聯絡');
+  h += card('每個聯絡成本', money(t.cpContact), '花費 ÷（預約＋電話＋LINE）');
+  h += '</div>';
+  h += '<p class="tiny muted" style="margin:12px 0 0">預約送出後有沒有來、有沒有報名，要對照序曲系統「報表中心 → 招生來源」裡的 Google。真正要看的是每位正式學生成本（目標 NT$2,500 以下）。</p>';
+  h += '</div>';
+
+  /* 每日 */
+  var byDate = {};
+  rows.forEach(function (r) { (byDate[r.date] = byDate[r.date] || []).push(r); });
+  var dates = Object.keys(byDate).sort().reverse();
+  h += '<div class="panel"><h2>每日</h2>';
+  h += '<div class="tscroll"><table><thead><tr><th>日期</th><th style="text-align:right">花費</th><th style="text-align:right">曝光</th>' +
+    '<th style="text-align:right">點擊</th><th style="text-align:right">點閱率</th><th style="text-align:right">每次點擊</th>' +
+    '<th style="text-align:right">預約</th><th style="text-align:right">電話</th><th style="text-align:right">LINE</th></tr></thead><tbody>';
+  dates.forEach(function (d) {
+    var s = ggSum(byDate[d]);
+    h += '<tr><td class="num">' + shortDate(d) + '（' + weekdayTW(d) + '）</td>';
+    h += '<td class="n">' + money(s.cost) + '</td>';
+    h += '<td class="n">' + s.impressions.toLocaleString('en-US') + '</td>';
+    h += '<td class="n">' + s.clicks + '</td>';
+    h += '<td class="n">' + pct(s.ctr, 1) + '</td>';
+    h += '<td class="n">' + money(s.cpc) + '</td>';
+    h += '<td class="n">' + (s.booking ? '<b style="color:var(--kelp)">' + ggConv(s.booking) + '</b>' : '0') + '</td>';
+    h += '<td class="n">' + ggConv(s.phone) + '</td>';
+    h += '<td class="n">' + ggConv(s.line) + '</td></tr>';
+  });
+  if (!dates.length) h += '<tr><td colspan="9" class="muted">這段期間沒有數字。</td></tr>';
+  h += '</tbody></table></div></div>';
+  return h;
+}
+
+function wireGoogle() {
+  document.querySelectorAll('[data-gg-camp]').forEach(function (b) {
+    b.onclick = function () { GG_VIEW.camp = b.getAttribute('data-gg-camp'); render(); };
+  });
+  document.querySelectorAll('[data-gg-range]').forEach(function (b) {
+    b.onclick = function () { GG_VIEW.range = Number(b.getAttribute('data-gg-range')); render(); };
+  });
+}
+
 function n(id) {
   var el = document.getElementById(id);
   if (!el) return null;
