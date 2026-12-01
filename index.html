@@ -2619,6 +2619,57 @@ var GG = null;          // { rows, last_sync }
 var GG_SIG = '';
 var GG_ERR = '';
 var GG_VIEW = { camp: 'all', range: 30 };
+/* 新廣告主優惠：2027/1/30 前整個帳戶花滿 9,500（不含稅）才拿得到抵免；停損：跑滿 14 天預約＋點 LINE 都是 0 就停 */
+var GG_CREDIT = { target: 9500, start: '2026-12-01', end: '2027-01-30', daily: 170, checkDate: '2026-12-15', checkSpend: 2380 };
+var GG_STOP_DAYS = 14;
+
+function ggDays(a, b) {   // b − a，以天計
+  return Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 86400000);
+}
+
+function ggCreditPanel(all) {
+  var C2 = GG_CREDIT, today = ggDate(0);
+  var inWin = all.filter(function (r) { return r.date >= C2.start && r.date <= C2.end; });
+  var spent = ggSum(inWin).cost;
+  var left = Math.max(0, C2.target - spent);
+  var daysLeft = today > C2.end ? 0 : ggDays(today < C2.start ? C2.start : today, C2.end) + 1;
+  var need = daysLeft ? left / daysLeft : null;
+  var p = Math.min(1, spent / C2.target);
+
+  var cls, line;
+  if (!left) { cls = 'g'; line = '已經花滿，抵免額拿得到。'; }
+  else if (!daysLeft) { cls = 'r'; line = '期限過了還差 ' + money(left) + '，這次優惠沒拿到。'; }
+  else if (need <= C2.daily) { cls = 'g'; line = '照每天 ' + money(C2.daily) + ' 跑就趕得上（剩 ' + daysLeft + ' 天，平均每天要 ' + money(need) + '）。'; }
+  else { cls = need <= C2.daily * 1.3 ? 'a' : 'r'; line = '落後了：剩 ' + daysLeft + ' 天，每天要花 ' + money(need) + ' 才趕得上，比現在的每天 ' + money(C2.daily) + ' 多。'; }
+
+  /* 停損：從第一天有花費起算 */
+  var spentDays = all.filter(function (r) { return Number(r.cost) > 0; }).map(function (r) { return r.date; }).sort();
+  var stop = '';
+  if (spentDays.length) {
+    var first = spentDays[0];
+    var since = all.filter(function (r) { return r.date >= first; });
+    var s = ggSum(since);
+    var dayN = ggDays(first, today) + 1;
+    var good = s.booking + s.line;
+    if (dayN >= GG_STOP_DAYS && !good) {
+      stop = '<p style="margin:12px 0 0;color:var(--coral);font-weight:700">停損：已經跑 ' + dayN + ' 天，官網預約和點 LINE 都是 0。照原本的決定，停掉廣告、放棄優惠。</p>';
+    } else {
+      stop = '<p class="tiny muted" style="margin:12px 0 0">停損檢查：從 ' + shortDate(first) + ' 開始第 ' + dayN + ' 天（滿 ' + GG_STOP_DAYS + ' 天判斷），目前官網預約 ' + ggConv(s.booking) + '、點 LINE ' + ggConv(s.line) +
+        (good ? '，有轉換就不停。' : '。滿 ' + GG_STOP_DAYS + ' 天兩個都還是 0 就停。') + '</p>';
+    }
+  }
+
+  var h = '<div class="panel"><div class="eyebrow">新廣告主優惠　' + shortDate(C2.end) + ' 前花滿 ' + money(C2.target) + '</div>';
+  h += '<h2><span class="num">' + money(spent) + '</span> / ' + money(C2.target) + '（' + pct(p) + '）</h2>';
+  h += '<div style="height:8px;border:1px solid var(--line-soft);border-radius:2px;margin:10px 0 8px;overflow:hidden">' +
+    '<div style="height:100%;width:' + (p * 100).toFixed(1) + '%;background:var(--' + (cls === 'g' ? 'kelp' : cls === 'a' ? 'gold' : 'coral') + ')"></div></div>';
+  h += '<p style="margin:0">' + esc(line) + '</p>';
+  if (today <= C2.checkDate) {
+    h += '<p class="tiny muted" style="margin:6px 0 0">' + shortDate(C2.checkDate) + ' 檢查：累計應接近 ' + money(C2.checkSpend) + '；同時看每筆預約成本、到 Google Ads 搜尋字詞報表把不相關的字加成排除關鍵字。</p>';
+  }
+  h += stop + '</div>';
+  return h;
+}
 
 function loadGoogle() {
   if (AUTH !== 'ready' || !TOKEN) return;
@@ -2713,6 +2764,8 @@ function viewGoogle() {
     h += pill('data-gg-range', r[0], r[1], GG_VIEW.range === r[0]);
   });
   h += '</div></div>';
+
+  h += ggCreditPanel(all);
 
   var from = GG_VIEW.range ? ggDate(-(GG_VIEW.range - 1)) : '0000-00-00';
   var rows = all.filter(function (r) {
