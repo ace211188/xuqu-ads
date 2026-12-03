@@ -1312,12 +1312,22 @@ function agentCard() {
        '<span class="light ' + esc(a.light) + '">' + lightName + '</span></div>';
   h += '<div class="atitle">' + esc(a.title) + '</div>';
   if (a.summary) h += '<p class="asum">' + esc(a.summary) + '</p>';
-  var tiles = [['昨日花費', met.spend_yesterday == null ? '—' : 'NT$' + met.spend_yesterday],
+  var tiles = [['FB 昨日花費', met.spend_yesterday == null ? '—' : 'NT$' + met.spend_yesterday],
                ['新對話（家長）', met.parent_threads == null ? '—' : met.parent_threads + ' 則'],
                ['約到測驗', met.booked == null ? '—' : met.booked + ' 位'],
                ['點擊→對話', met.click_to_msg == null ? '—' : met.click_to_msg + '%'],
                ['新觸及比例', met.new_reach == null ? '—' : met.new_reach + '%']];
   h += '<div class="amet">' + tiles.map(function (t) { return '<div><span class="tiny muted">' + t[0] + '</span><b>' + esc(t[1]) + '</b></div>'; }).join('') + '</div>';
+  if (met.g_spend_total != null || met.g_spend_yesterday != null) {
+    var gconv = (Number(met.g_booking_total) || 0) + (Number(met.g_line_total) || 0) + (Number(met.g_phone_total) || 0);
+    var gtiles = [['Google 昨日花費', met.g_spend_yesterday == null ? '—' : 'NT$' + met.g_spend_yesterday],
+                  ['Google 昨日點擊', met.g_clicks_yesterday == null ? '—' : met.g_clicks_yesterday + ' 次'],
+                  ['上線來點擊', met.g_clicks_total == null ? '—' : met.g_clicks_total + ' 次'],
+                  ['預約＋LINE＋電話', gconv + ' 次'],
+                  ['優惠進度', met.g_spend_total == null ? '—' : 'NT$' + met.g_spend_total + ' / 9,500']];
+    h += '<div class="eyebrow" style="margin:-4px 0 7px">Google 搜尋廣告</div>';
+    h += '<div class="amet">' + gtiles.map(function (t) { return '<div><span class="tiny muted">' + t[0] + '</span><b>' + esc(t[1]) + '</b></div>'; }).join('') + '</div>';
+  }
   if (a.todo && a.todo.length) {
     h += '<div class="eyebrow" style="margin-bottom:7px">今天要做</div>';
     h += '<ul class="todo">' + a.todo.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>';
