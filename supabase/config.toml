@@ -1,0 +1,25 @@
+# 用 Supabase CLI 部署 tools/ 底下的函式時，各自的 verify_jwt 設定（與 2026-12-12 線上相同）。
+# 例：supabase functions deploy meta-sync --project-ref wanpsjdnvkqaddzqyqyc
+# 程式碼放在 tools/，entrypoint 指過去（路徑相對於 supabase/ 資料夾）。
+project_id = "wanpsjdnvkqaddzqyqyc"
+
+[functions.meta-sync]
+verify_jwt = true
+entrypoint = "../tools/meta-sync/index.ts"
+
+[functions.ads-metrics]
+verify_jwt = true
+entrypoint = "../tools/ads-metrics/index.ts"
+
+[functions.fb-inbox]
+verify_jwt = true
+entrypoint = "../tools/fb-inbox/index.ts"
+
+[functions.meta-diag]
+verify_jwt = true
+entrypoint = "../tools/meta-diag/index.ts"
+
+# Google Ads Script 不會帶 Supabase JWT，所以要關；函式自己用 x-ingest-key 驗證
+[functions.gads-ingest]
+verify_jwt = false
+entrypoint = "../tools/gads-ingest/index.ts"

@@ -19,17 +19,6 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 const GRAPH_VER = Deno.env.get("META_API_VERSION") ?? "v23.0";
 const SRK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-function jwtRole(tok: string): string | null {
-  try {
-    const p = tok.split(".")[1];
-    if (!p) return null;
-    const b64 = p.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(p.length / 4) * 4, "=");
-    return (JSON.parse(atob(b64))?.role as string | undefined) ?? null;
-  } catch {
-    return null;
-  }
-}
-
 type Win = { key: string; camp: string; since: string; until: string };
 type Cum = { camps: string[]; since: string; until: string };
 
@@ -45,7 +34,8 @@ const json = (body: unknown, status = 200) =>
 
 Deno.serve(async (req) => {
   const bearer = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (bearer !== SRK && jwtRole(bearer) !== "service_role") return json({ ok: false, error: "forbidden" }, 401);
+  // 只認「逐字等於」本專案的 service_role 金鑰；不再只解碼 JWT 看 role（沒驗簽章，閘道的 JWT 驗證一旦關掉就能被偽造）
+  if (!SRK || bearer !== SRK) return json({ ok: false, error: "forbidden" }, 401);
 
   const token = Deno.env.get("META_TOKEN");
   const raw = Deno.env.get("META_AD_ACCOUNT_ID");
